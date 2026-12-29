@@ -275,6 +275,16 @@ pub const SETTINGS: &[Setting] = &[
         text: "Show signals by their radio frequency (kHz) when the radio is connected, instead of by their audio tone (Hz). On by default; without CAT, audio Hz is always shown.",
     },
     Setting {
+        key: "theme",
+        section: "Receiving",
+        label: "Theme",
+        text: "Colours of the window. Only the look changes; decoding is not affected.
+
+- Dark (default): the original look.
+- High contrast: dark, with brighter text and clearer borders and buttons.
+- Light: for a bright room or a screen in daylight.",
+    },
+    Setting {
         key: "waterfall",
         section: "Receiving",
         label: "Waterfall brightness / contrast",

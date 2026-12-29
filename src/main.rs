@@ -46,6 +46,8 @@ struct Settings {
     auto_pitch: bool,
     wf_contrast: f32,
     wf_brightness: f32,
+    /// Colour scheme of the window (see `Theme`).
+    theme: Theme,
     file_path: String,
     /// Font size (points) of the decoded text in the bottom panel.
     text_size: f32,
@@ -73,6 +75,78 @@ struct Settings {
     /// it existed).
     #[serde(default)]
     settings_rev: u32,
+}
+
+/// Colour scheme. Dark is the original look; High contrast keeps the dark
+/// look but with lighter text and clearer borders; Light suits bright rooms.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+enum Theme {
+    #[default]
+    Dark,
+    HighContrast,
+    Light,
+}
+
+impl Theme {
+    const ALL: [Theme; 3] = [Theme::Dark, Theme::HighContrast, Theme::Light];
+
+    fn label(self) -> &'static str {
+        match self {
+            Theme::Dark => "Dark (default)",
+            Theme::HighContrast => "High contrast",
+            Theme::Light => "Light",
+        }
+    }
+}
+
+/// How prominent a piece of text is, in the current theme.
+#[derive(Clone, Copy)]
+enum Ink {
+    Strong,
+    Normal,
+    Faint,
+}
+
+/// Text colour for an `Ink` level in a theme.
+fn ink(theme: Theme, level: Ink) -> Color32 {
+    match (theme, level) {
+        (Theme::Dark, Ink::Strong) => Color32::WHITE,
+        (Theme::Dark, Ink::Normal) => Color32::from_gray(150),
+        (Theme::Dark, Ink::Faint) => Color32::from_gray(130),
+        (Theme::HighContrast, Ink::Strong) => Color32::WHITE,
+        (Theme::HighContrast, Ink::Normal) => Color32::from_gray(235),
+        (Theme::HighContrast, Ink::Faint) => Color32::from_gray(200),
+        (Theme::Light, Ink::Strong) => Color32::BLACK,
+        (Theme::Light, Ink::Normal) => Color32::from_gray(50),
+        (Theme::Light, Ink::Faint) => Color32::from_gray(100),
+    }
+}
+
+/// egui visuals for a theme.
+fn theme_visuals(theme: Theme) -> egui::Visuals {
+    match theme {
+        Theme::Dark => egui::Visuals::dark(),
+        Theme::Light => egui::Visuals::light(),
+        Theme::HighContrast => {
+            let mut v = egui::Visuals::dark();
+            v.panel_fill = Color32::from_gray(36);
+            v.window_fill = Color32::from_gray(42);
+            v.faint_bg_color = Color32::from_gray(50);
+            v.extreme_bg_color = Color32::from_gray(16);
+            v.override_text_color = Some(Color32::from_gray(240));
+            v.hyperlink_color = Color32::from_rgb(140, 200, 255);
+            v.selection.bg_fill = Color32::from_rgb(0, 90, 160);
+            let edge = Stroke::new(1.2, Color32::from_gray(160));
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_gray(110));
+            for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+                w.bg_stroke = edge;
+            }
+            v.widgets.inactive.bg_fill = Color32::from_gray(64);
+            v.widgets.inactive.weak_bg_fill = Color32::from_gray(64);
+            v.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_gray(240));
+            v
+        }
+    }
 }
 
 /// Current `Settings::settings_rev`.
@@ -163,6 +237,7 @@ impl Default for Settings {
             auto_pitch: true,
             wf_contrast: 1.0,
             wf_brightness: 0.0,
+            theme: Theme::Dark,
             file_path: String::new(),
             text_size: 15.0,
             lookup: Credentials::default(),
@@ -386,6 +461,7 @@ impl App {
         let mut style = (*cc.egui_ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(6.0, 4.0);
         cc.egui_ctx.set_style(style);
+        cc.egui_ctx.set_visuals(theme_visuals(s.theme));
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let mut app = Self {
             lm: Arc::new(LanguageModel::new()),
@@ -1200,7 +1276,7 @@ impl App {
             resp.on_hover_text("Bar: average input level. White tick: recent peak. CLIP lights only when the sound card actually overloads.\nAim for the bar in the green (about −40 to −18 dBFS) with no CLIP. On the FTDX3000, Menu 077 sets the USB audio level.");
             ui.label(RichText::new(format!("{avg:.0} dB")).small());
             let clip_on = self.clip_until.is_some_and(|t| Instant::now() < t);
-            ui.label(RichText::new(" CLIP ").small().strong().color(if clip_on { Color32::WHITE } else { Color32::from_gray(70) }).background_color(if clip_on {
+            ui.label(RichText::new(" CLIP ").small().strong().color(if clip_on { Color32::WHITE } else { Color32::from_gray(120) }).background_color(if clip_on {
                 Color32::from_rgb(200, 30, 30)
             } else {
                 Color32::from_gray(35)
@@ -1359,6 +1435,17 @@ impl App {
     fn ui_settings(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
         egui::Grid::new("settings").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            setting_label(ui, "theme", "Theme");
+            let before = self.s.theme;
+            egui::ComboBox::from_id_salt("theme").selected_text(self.s.theme.label()).show_ui(ui, |ui| {
+                for t in Theme::ALL {
+                    ui.selectable_value(&mut self.s.theme, t, t.label());
+                }
+            });
+            if before != self.s.theme {
+                ui.ctx().set_visuals(theme_visuals(self.s.theme));
+            }
+            ui.end_row();
             setting_label(ui, "pitch", "CW pitch (Hz)");
             ui.horizontal(|ui| {
                 let from_radio = self.s.auto_pitch && self.rig.is_some() && self.rig_state.pitch.is_some();
@@ -1887,7 +1974,7 @@ impl App {
                 (true, _) if test => (Color32::from_rgb(200, 130, 20), Color32::BLACK),
                 (true, _) => (Color32::from_rgb(210, 30, 30), Color32::WHITE),
                 (false, true) => (Color32::from_rgb(110, 40, 40), Color32::WHITE),
-                _ => (Color32::from_gray(45), Color32::from_gray(120)),
+                _ => (Color32::from_gray(45), Color32::from_gray(150)),
             };
             ui.label(RichText::new(" TX ").monospace().strong().color(fg).background_color(bg))
                 .on_hover_text(if test { "Test mode: nothing is keyed" } else { "Lit while the key is down" });
@@ -2165,6 +2252,7 @@ impl App {
         let char_w = 7.6;
         let max_chars = ((text_w / char_w) as usize).max(10);
         let ui_ctx = ui.ctx().clone();
+        let theme = self.s.theme;
         TableBuilder::new(ui)
             .striped(true)
             .sense(Sense::click())
@@ -2221,14 +2309,20 @@ impl App {
                             };
                             let age = ch.last_mark_age;
                             // Text that reads poorly (weak or garbled) is dimmed, not hidden.
-                            let col = if ch.doubtful { Color32::from_gray(150) } else if age < 5.0 { Color32::WHITE } else { Color32::GRAY };
+                            let col = if ch.doubtful {
+                                ink(theme, Ink::Normal)
+                            } else if age < 5.0 {
+                                ink(theme, Ink::Strong)
+                            } else {
+                                ink(theme, Ink::Faint)
+                            };
                             ui.horizontal(|ui| {
                                 for (act, heard) in &flags {
                                     flag_badge(ui, act, heard);
                                 }
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 ui.add(egui::Label::new(RichText::new(a).monospace().color(col)).selectable(false));
-                                ui.add(egui::Label::new(RichText::new(b).monospace().color(Color32::from_gray(130))).selectable(false));
+                                ui.add(egui::Label::new(RichText::new(b).monospace().color(ink(theme, Ink::Faint))).selectable(false));
                             });
                         });
                         row.col(|ui| {
